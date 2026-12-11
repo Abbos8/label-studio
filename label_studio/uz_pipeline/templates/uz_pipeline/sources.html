@@ -75,6 +75,7 @@
 
   function stageOf(s) {
     if (s.status === 'xato') return s.error;
+    if (s.status === 'navbatda' && s.error) return `${s.stage} · ${s.error}`;
     if (s.status === 'navbatda') return s.ahead ? `oldinda ${s.ahead} ta manba` : 'birinchi navbatda';
     return s.stage;
   }

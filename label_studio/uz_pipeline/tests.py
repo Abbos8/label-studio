@@ -1,5 +1,50 @@
+from datetime import timedelta
+
+import pytest
+from django.utils import timezone
+from organizations.models import Organization
+from projects.models import Project
+from users.models import User
 from uz_pipeline import pipeline
+from uz_pipeline.models import Source
 from uz_pipeline.pipeline import answer, clean_rows, read_line, stage_text
+
+
+@pytest.fixture
+def project():
+    user = User.objects.create(email='ishchi@uz.local')
+    organization = Organization.create_organization(created_by=user, title='uz')
+    return Project.objects.create(title='uz', organization=organization, created_by=user)
+
+
+@pytest.mark.django_db
+def test_claim_runs_recut_alone_and_waits_for_retry_time(project):
+    later = Source.objects.create(project=project, url='a', retry_at=timezone.now() + timedelta(minutes=1))
+    recut = Source.objects.create(project=project, chunk='x.wav', interval=1.0)
+    first = Source.objects.create(project=project, url='b')
+    second = Source.objects.create(project=project, url='c')
+    assert pipeline.claim() == recut
+    assert pipeline.claim() is None
+    pipeline.finish(recut, Source.Status.DONE)
+    assert pipeline.claim() == first
+    assert pipeline.claim() == second
+    assert pipeline.claim() is None
+    later.retry_at = timezone.now()
+    later.save()
+    assert pipeline.claim() == later
+
+
+@pytest.mark.django_db
+def test_fail_retries_then_gives_up(project):
+    source = Source.objects.create(project=project, url='a')
+    for _ in pipeline.RETRY_DELAYS:
+        pipeline.fail(source, RuntimeError('tarmoq'))
+        assert source.status == Source.Status.QUEUED and source.retry_at and source.error == 'tarmoq'
+    pipeline.fail(source, RuntimeError('tarmoq'))
+    assert source.status == Source.Status.FAILED and source.retry_at is None
+    final = Source.objects.create(project=project, url='b')
+    pipeline.fail(final, pipeline.Final('nutq yo‘q'))
+    assert final.status == Source.Status.FAILED and final.attempts == 1
 
 
 def test_env_value_reads_pipeline_env(tmp_path, monkeypatch):

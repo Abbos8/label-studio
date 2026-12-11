@@ -10,9 +10,11 @@ import os
 import re
 import sqlite3
 import subprocess
+import threading
 import time
 import urllib.request
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 
 from data_import.serializers import ImportApiSerializer
@@ -35,7 +37,14 @@ CHANNEL = re.compile(r'https?://(www\.)?youtube\.com/(@[^/?#]+|channel/[^/?#]+|c
 REJECT = ('Qayta kesish kerak', 'Shovqinli')
 OVERLAP_LABEL = 'Ustma-ust'
 USAGE_TTL_S = 60
+RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5))
 _usage = {'at': 0.0, 'data': {}}
+_claim_lock = threading.Lock()
+_clean_lock = threading.Lock()
+
+
+class Final(RuntimeError):
+    """Qayta urinish foyda bermaydigan xato."""
 
 
 def root() -> Path:
@@ -191,7 +200,7 @@ def import_chunks(source: Source, stem: str) -> int:
     path = root() / 'output' / 'ls_tasks' / f'{stem}.json'
     tasks = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else []
     if not tasks:
-        raise RuntimeError('audioda nutq topilmadi, bo‘lak chiqmadi')
+        raise Final('audioda nutq topilmadi, bo‘lak chiqmadi')
     config = (root() / 'label_studio_config.xml').read_text(encoding='utf-8')
     project = source.project
     ensure_storage(project)
@@ -280,6 +289,11 @@ def chunk_rows() -> list[dict]:
 
 def write_clean_dataset() -> tuple[int, int]:
     """output/clean_dataset.jsonl: (jami, inson)."""
+    with _clean_lock:
+        return _write_clean_dataset()
+
+
+def _write_clean_dataset() -> tuple[int, int]:
     rows = chunk_rows()
     # Eski 8090 sahifasi belgilari; fork dagi annotatsiya ustun.
     legacy = root() / 'output' / 'review.json'
@@ -338,15 +352,39 @@ def finish(source: Source, status: str, stage: str = '', error: str = '') -> Non
 
 
 def claim() -> Source | None:
-    """Navbatdagi birinchi manba; bir nechta ishchi bitta manbani olmaydi."""
-    for source in Source.objects.filter(status=Source.Status.QUEUED)[:5]:
-        taken = Source.objects.filter(id=source.id, status=Source.Status.QUEUED).update(
-            status=Source.Status.RUNNING, stage='boshlanmoqda', error='', started_at=timezone.now()
-        )
-        if taken:
-            source.refresh_from_db()
-            return source
+    """Navbatdagi birinchi ish. Qayta kesish yolg'iz ishlaydi: u manbaning bo'laklarini almashtiradi,
+    shu manbani parallel ishlayotgan kelishuv esa eski qatorlarni qaytarib yozib qo'yishi mumkin."""
+    with _claim_lock:
+        running = Source.objects.filter(status=Source.Status.RUNNING)
+        if running.exclude(chunk='').exists():
+            return None
+        ready = Source.objects.filter(status=Source.Status.QUEUED).exclude(retry_at__gt=timezone.now())
+        if running.exists():
+            ready = ready.filter(chunk='')
+        for source in ready[:5]:
+            taken = Source.objects.filter(id=source.id, status=Source.Status.QUEUED).update(
+                status=Source.Status.RUNNING, stage='boshlanmoqda', started_at=timezone.now()
+            )
+            if taken:
+                source.refresh_from_db()
+                return source
     return None
+
+
+def fail(source: Source, error: Exception) -> None:
+    """Navbatga qaytaradi (RETRY_DELAYS dan keyin) yoki urinish tugasa xato."""
+    source.attempts += 1
+    text = str(error)[:1000]
+    if isinstance(error, Final) or source.attempts > len(RETRY_DELAYS):
+        source.retry_at = None
+        source.save(update_fields=['attempts', 'retry_at'])
+        finish(source, Source.Status.FAILED, error=text)
+        return
+    delay = RETRY_DELAYS[source.attempts - 1]
+    source.retry_at = timezone.now() + delay
+    source.status, source.error = Source.Status.QUEUED, text
+    source.stage = f'qayta urinish {source.attempts + 1}/{len(RETRY_DELAYS) + 1}, {delay.seconds // 60} daq dan keyin'
+    source.save(update_fields=['attempts', 'retry_at', 'status', 'error', 'stage'])
 
 
 def process(source: Source) -> None:
@@ -364,4 +402,4 @@ def process(source: Source) -> None:
         write_clean_dataset()
     except Exception as error:  # noqa: BLE001 - xato sahifada ko'rinsin, navbat to'xtamasin
         logger.exception('Manba %s xato', source.id)
-        finish(source, Source.Status.FAILED, error=str(error)[:1000])
+        fail(source, error)

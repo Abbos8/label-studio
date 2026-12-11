@@ -37,7 +37,7 @@ def safe_name(name: str) -> str:
     return re.sub(r'[^\w.\-]+', '_', Path(name).name).strip('._') or 'fayl'
 
 
-def as_dict(source: Source, queued: list[int], busy: bool) -> dict:
+def as_dict(source: Source, queued: list[int], busy: int) -> dict:
     ahead = queued.index(source.id) + busy if source.id in queued else None
     return {
         'id': source.id,
@@ -61,7 +61,7 @@ class SourceListAPI(APIView):
     def get(self, request, pk):
         project = project_for(request, pk)
         queued = list(Source.objects.filter(status=Source.Status.QUEUED).values_list('id', flat=True))
-        busy = Source.objects.filter(status=Source.Status.RUNNING).exists()
+        busy = Source.objects.filter(status=Source.Status.RUNNING).count()
         sources = project.uz_sources.order_by('-id')[:500]
         return Response([as_dict(source, queued, busy) for source in sources])
 
@@ -107,7 +107,8 @@ class SourceRetryAPI(APIView):
         if source.status != Source.Status.FAILED:
             raise ValidationError({'status': 'faqat xato bergan manba qayta navbatga qo‘yiladi'})
         source.status, source.stage, source.error = Source.Status.QUEUED, '', ''
-        source.save(update_fields=['status', 'stage', 'error'])
+        source.attempts, source.retry_at = 0, None
+        source.save(update_fields=['status', 'stage', 'error', 'attempts', 'retry_at'])
         return Response({'status': source.status})
 
 

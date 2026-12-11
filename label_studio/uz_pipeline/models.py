@@ -1,7 +1,9 @@
 """Manba: YouTube havola, playlist/kanal yoki fayl. Bo'laklari shu loyihaga vazifa bo'lib tushadi.
 
-chunk berilgan yozuv manba emas, shu bo'lakni interval bo'yicha qayta kesish ishi: metadata.json ga
-bir vaqtda bitta jarayon yozishi uchun manbalar bilan bitta navbatda turadi.
+chunk berilgan yozuv manba emas, shu bo'lakni interval bo'yicha qayta kesish ishi. U manbalar bilan
+bitta navbatda turadi va yolg'iz ishlaydi (pipeline.claim).
+
+Xato bergan ish retry_at dan keyin qayta olinadi (attempts — shu paytgacha urinishlar soni).
 """
 
 from django.conf import settings
@@ -29,6 +31,8 @@ class Source(models.Model):
     error = models.TextField(blank=True, default='')
     stem = models.TextField(blank=True, default='')
     chunk_count = models.IntegerField(default=0)
+    attempts = models.IntegerField(default=0)
+    retry_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     finished_at = models.DateTimeField(null=True, blank=True)
