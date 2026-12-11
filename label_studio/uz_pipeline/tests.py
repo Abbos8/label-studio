@@ -1,0 +1,30 @@
+from uz_pipeline.pipeline import clean_rows, read_line, stage_text
+
+
+def test_read_line_follows_run_py_output():
+    state = {}
+    assert not read_line('##### 1/1: https://youtu.be/x', state)
+    assert not read_line(r'WAV: C:\VAD\data\raw\Yaxshi_suhbat.wav', state)
+    assert state['stem'] == 'Yaxshi_suhbat'
+    assert read_line('=== 4. Transkripsiya ===', state)
+    assert read_line("Bo'laklar: 10  transkripsiya qilinadi: 4  model: openrouter:google/gemini-3.6-flash", state)
+    assert read_line('[2/4] Yaxshi_suhbat_0001_SPEAKER_00.wav  3.1 s', state)
+    assert stage_text(state) == '4. Transkripsiya (gemini-3.6-flash, 2/4 bo‘lak)'
+    read_line('TAKROR: Yaxshi_suhbat avval bo\'laklangan', state)
+    assert state['repeat']
+
+
+def test_clean_rows_takes_low_risk_and_accepted_human_text():
+    def row(name, risk):
+        return {'chunk_path': f'data/chunks/{name}', 'text': 'model', 'duration': 1.0, 'agreement': {'xavf': risk}}
+
+    rows = [row('a.wav', 'past'), row('b.wav', 'bahsli'), row('c.wav', 'bahsli'), row('d.wav', 'past')]
+    human = {
+        'b.wav': {'text': 'inson', 'quality': 'Toza'},
+        'c.wav': {'text': 'inson', 'quality': 'Shovqinli'},
+        'd.wav': {'text': '', 'quality': ''},
+    }
+    clean = {item['audio'].rsplit('/', 1)[-1]: item for item in clean_rows(rows, human)}
+    assert set(clean) == {'a.wav', 'b.wav'}
+    assert clean['a.wav']['origin'] == 'auto' and clean['a.wav']['text'] == 'model'
+    assert clean['b.wav']['origin'] == 'inson' and clean['b.wav']['text'] == 'inson'

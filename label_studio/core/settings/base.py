@@ -263,6 +263,7 @@ INSTALLED_APPS = [
     'ml_model_providers',
     'jwt_auth',
     'session_policy',
+    'uz_pipeline',
 ]
 
 MIDDLEWARE = [
@@ -795,6 +796,13 @@ if (
             'LOCAL_FILES_DOCUMENT_ROOT auto-configured to %s and LOCAL_FILES_SERVING_ENABLED set to true.',
             LOCAL_FILES_DOCUMENT_ROOT,
         )
+
+# uz_pipeline: VAD_and_Pyannote papkasi va uning Python muhiti (pyannote, yt-dlp)
+UZ_PIPELINE_ROOT = get_env('UZ_PIPELINE_ROOT', '')
+UZ_PIPELINE_PYTHON = get_env('UZ_PIPELINE_PYTHON', '')
+if UZ_PIPELINE_ROOT and not has_env('LOCAL_FILES_DOCUMENT_ROOT'):
+    LOCAL_FILES_DOCUMENT_ROOT = UZ_PIPELINE_ROOT
+    LOCAL_FILES_SERVING_ENABLED = True
 
 IO_STORAGES_IMPORT_LINK_NAMES = [
     'io_storages_s3importstoragelink',

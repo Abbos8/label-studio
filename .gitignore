@@ -85,3 +85,7 @@ CLAUDE.local.md
 web/libs/editor/tests/coverage
 web/coverage-chunks
 .cache
+
+# bun run build qoldiqlari (sw.js upstream da kuzatiladi, build dan keyin git checkout bilan qaytariladi)
+label_studio/core/static/js/sw.js.map
+label_studio/core/static/js/manifest.json

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Manbalar — {{ project.title }}</title>
+  <style>
+    :root { --line: #e2e8f0; --muted: #64748b; --ink: #0f172a; --accent: #4f46e5; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #f8fafc; }
+    main { max-width: 1100px; margin: 0 auto; padding: 24px 20px 60px; }
+    header { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
+    h1 { font-size: 22px; margin: 0; }
+    a { color: var(--accent); }
+    form { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 12px; }
+    label { font-weight: 600; font-size: 14px; }
+    textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; font: inherit; resize: vertical; }
+    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    button { font: inherit; border: 0; border-radius: 8px; padding: 8px 16px; background: var(--accent); color: #fff; cursor: pointer; }
+    button.plain { background: transparent; color: var(--accent); padding: 2px 6px; }
+    button:disabled { opacity: .5; cursor: default; }
+    .hint { color: var(--muted); font-size: 13px; }
+    .error { color: #b91c1c; }
+    table { width: 100%; border-collapse: collapse; margin-top: 20px; background: #fff; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: 13px; color: var(--muted); font-weight: 600; background: #f1f5f9; }
+    td.name { word-break: break-all; max-width: 380px; }
+    .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 13px; white-space: nowrap; }
+    .navbatda { background: #e2e8f0; } .ishlanmoqda { background: #dbeafe; color: #1e40af; }
+    .tayyor { background: #dcfce7; color: #166534; } .takror { background: #fef9c3; color: #854d0e; }
+    .xato { background: #fee2e2; color: #991b1b; }
+    pre { white-space: pre-wrap; background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; max-height: 360px; overflow: auto; font-size: 12px; }
+  </style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Manbalar — {{ project.title }}</h1>
+    <a href="/projects/{{ project.id }}/data">Bo‘laklarga o‘tish →</a>
+  </header>
+
+  <form id="add">
+    <label for="urls">YouTube havolalari (har qatorda bittadan: video, playlist yoki kanal)</label>
+    <textarea id="urls" name="urls" placeholder="https://www.youtube.com/watch?v=...&#10;https://www.youtube.com/playlist?list=...&#10;https://www.youtube.com/@kanal"></textarea>
+    <label for="files">yoki audio/video fayllar</label>
+    <input id="files" name="files" type="file" multiple accept="audio/*,video/*">
+    <div class="row">
+      <button type="submit">Navbatga qo‘shish</button>
+      <span id="message" class="hint" role="status"></span>
+    </div>
+    <span class="hint">Navbat avtomatik ishlaydi: yuklash → tozalash → diarizatsiya → bo‘laklash → modellar → kelishuv. Bo‘laklar shu loyihaga tushadi.</span>
+  </form>
+
+  <table>
+    <thead><tr><th>#</th><th>Manba</th><th>Holat</th><th>Bosqich</th><th>Bo‘lak</th><th>Qo‘shilgan</th><th></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="7" class="hint">Yuklanmoqda…</td></tr></tbody>
+  </table>
+  <pre id="log" hidden></pre>
+</main>
+
+<script>
+  const api = '/api/uz/projects/{{ project.id }}/sources/';
+  const csrf = () => (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+  const rows = document.getElementById('rows');
+  const message = document.getElementById('message');
+  const logBox = document.getElementById('log');
+
+  function cell(text, className) {
+    const td = document.createElement('td');
+    if (className) td.className = className;
+    td.textContent = text ?? '';
+    return td;
+  }
+
+  function stageOf(s) {
+    if (s.status === 'xato') return s.error;
+    if (s.status === 'navbatda') return s.ahead ? `oldinda ${s.ahead} ta manba` : 'birinchi navbatda';
+    return s.stage;
+  }
+
+  function render(sources) {
+    rows.replaceChildren();
+    if (!sources.length) {
+      rows.append(Object.assign(document.createElement('tr'), { innerHTML: '<td colspan="7" class="hint">Hali manba yo‘q.</td>' }));
+      return;
+    }
+    for (const s of sources) {
+      const tr = document.createElement('tr');
+      const badge = Object.assign(document.createElement('span'), { className: `badge ${s.status}`, textContent: s.status });
+      const status = cell(''); status.append(badge);
+      const actions = cell('');
+      const log = Object.assign(document.createElement('button'), { className: 'plain', textContent: 'log', type: 'button' });
+      log.onclick = () => showLog(s.id);
+      actions.append(log);
+      if (s.status === 'xato') {
+        const retry = Object.assign(document.createElement('button'), { className: 'plain', textContent: 'qayta', type: 'button' });
+        retry.onclick = () => post(`/api/uz/sources/${s.id}/retry/`).then(load);
+        actions.append(retry);
+      }
+      tr.append(cell(s.id), cell(s.name, 'name'), status, cell(stageOf(s), s.status === 'xato' ? 'error' : ''),
+        cell(s.chunk_count || ''), cell(new Date(s.created_at).toLocaleString()), actions);
+      rows.append(tr);
+    }
+  }
+
+  async function post(url, body) {
+    const response = await fetch(url, { method: 'POST', body, headers: { 'X-CSRFToken': csrf() }, credentials: 'same-origin' });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(Object.values(data).flat().join(' ') || response.statusText);
+    return data;
+  }
+
+  async function load() {
+    const response = await fetch(api, { credentials: 'same-origin' });
+    if (response.ok) render(await response.json());
+  }
+
+  async function showLog(id) {
+    const response = await fetch(`/api/uz/sources/${id}/log/`, { credentials: 'same-origin' });
+    logBox.textContent = response.ok ? ((await response.json()).log || '(log bo‘sh)') : 'log olinmadi';
+    logBox.hidden = false;
+    logBox.scrollIntoView({ behavior: 'smooth' });
+  }
+
+  document.getElementById('add').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.target;
+    const button = form.querySelector('button[type=submit]');
+    button.disabled = true;
+    message.className = 'hint';
+    message.textContent = 'Yuborilmoqda…';
+    try {
+      const { created } = await post(api, new FormData(form));
+      message.textContent = `${created} ta manba navbatga qo‘shildi.`;
+      form.reset();
+      load();
+    } catch (error) {
+      message.className = 'error';
+      message.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  load();
+  setInterval(load, 3000);
+</script>
+</body>
+</html>
