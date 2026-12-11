@@ -1,15 +1,18 @@
 """Manbani VAD_and_Pyannote zanjiridan (src/run.py) o'tkazadi va bo'laklarni loyihaga vazifa qilib yozadi.
 
 Zanjir alohida Python muhitida (pyannote, yt-dlp) ishlaydi; bu yerdan faqat subprocess bilan chaqiriladi.
-run.py oxirida 05_export_ls.py output/ls_tasks.json va label_studio_config.xml ni yozadi.
+run.py oxirida 05_export_ls.py output/ls_tasks/<manba>.json va label_studio_config.xml ni yozadi.
 """
 
 import json
 import logging
 import os
 import re
+import sqlite3
 import subprocess
 import time
+import urllib.request
+from contextlib import closing
 from pathlib import Path
 
 from data_import.serializers import ImportApiSerializer
@@ -31,6 +34,8 @@ VIDEO_ID = re.compile(r'[\w-]{11}')
 CHANNEL = re.compile(r'https?://(www\.)?youtube\.com/(@[^/?#]+|channel/[^/?#]+|c/[^/?#]+)/?')
 REJECT = ('Qayta kesish kerak', 'Shovqinli')
 OVERLAP_LABEL = 'Ustma-ust'
+USAGE_TTL_S = 60
+_usage = {'at': 0.0, 'data': {}}
 
 
 def root() -> Path:
@@ -183,9 +188,8 @@ def ensure_storage(project) -> None:
 
 def import_chunks(source: Source, stem: str) -> int:
     """Shu manbaning belgilanmagan eski vazifalari yangisi bilan almashtiriladi; belgilanganiga tegilmaydi."""
-    # shortcut: ls_tasks.json butun bazani saqlaydi; 5-bosqichda metadata.json ma'lumotlar bazasiga o'tganda almashtiriladi
-    tasks = json.loads((root() / 'output' / 'ls_tasks.json').read_text(encoding='utf-8'))
-    tasks = [task for task in tasks if task['data'].get('source') == stem]
+    path = root() / 'output' / 'ls_tasks' / f'{stem}.json'
+    tasks = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else []
     if not tasks:
         raise RuntimeError('audioda nutq topilmadi, bo‘lak chiqmadi')
     config = (root() / 'label_studio_config.xml').read_text(encoding='utf-8')
@@ -267,9 +271,16 @@ def clean_rows(rows: list[dict], human: dict[str, dict]) -> list[dict]:
     return clean
 
 
+def chunk_rows() -> list[dict]:
+    """Zanjirning bo'laklar bazasi (src/store.py yozadi), faqat o'qish uchun."""
+    uri = (root() / 'data' / 'chunks.db').as_uri() + '?mode=ro'
+    with closing(sqlite3.connect(uri, uri=True, timeout=60)) as connection:
+        return [json.loads(data) for (data,) in connection.execute('SELECT data FROM chunks ORDER BY rowid')]
+
+
 def write_clean_dataset() -> tuple[int, int]:
     """output/clean_dataset.jsonl: (jami, inson)."""
-    rows = json.loads((root() / 'data' / 'chunks' / 'metadata.json').read_text(encoding='utf-8'))
+    rows = chunk_rows()
     # Eski 8090 sahifasi belgilari; fork dagi annotatsiya ustun.
     legacy = root() / 'output' / 'review.json'
     human = json.loads(legacy.read_text(encoding='utf-8')) if legacy.is_file() else {}
@@ -286,6 +297,36 @@ def write_clean_dataset() -> tuple[int, int]:
             handle.write(json.dumps(item, ensure_ascii=False) + '\n')
     part.replace(target)
     return len(clean), sum(item['origin'] == 'inson' for item in clean)
+
+
+# ------------------------------------------------------------ OpenRouter sarfi
+
+
+def env_value(name: str) -> str:
+    """Zanjirning .env idagi qiymat (kalit brauzerga chiqmaydi)."""
+    path = root() / '.env'
+    for line in path.read_text(encoding='utf-8').splitlines() if path.is_file() else []:
+        key, sep, value = line.partition('=')
+        if sep and key.strip() == name:
+            return value.strip().strip('"\'')
+    return ''
+
+
+def openrouter_usage() -> dict:
+    """Kalit sarfi, $: bugun, hafta, jami, kalit limiti va qoldig'i. USAGE_TTL_S soniya keshlanadi."""
+    if time.time() - _usage['at'] < USAGE_TTL_S:
+        return _usage['data']
+    key, data = env_value('OPENROUTER_API_KEY'), {}
+    if key:
+        request = urllib.request.Request('https://openrouter.ai/api/v1/key', headers={'Authorization': f'Bearer {key}'})
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                info = json.load(response)['data']
+            data = {name: info.get(name) for name in ('usage_daily', 'usage_weekly', 'usage', 'limit', 'limit_remaining')}
+        except (OSError, ValueError, KeyError) as error:
+            data = {'error': f'OpenRouter javob bermadi: {error}'}
+    _usage.update(at=time.time(), data=data)
+    return data
 
 
 # ------------------------------------------------------------ navbat

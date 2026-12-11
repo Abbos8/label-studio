@@ -38,6 +38,7 @@
     <h1>Manbalar — {{ project.title }}</h1>
     <a href="/uz/projects/{{ project.id }}/review/">Tekshirishga o‘tish →</a>
   </header>
+  <p id="usage" class="hint"></p>
 
   <form id="add">
     <label for="urls">YouTube havolalari (har qatorda bittadan: video, playlist yoki kanal)</label>
@@ -106,13 +107,22 @@
   async function post(url, body) {
     const response = await fetch(url, { method: 'POST', body, headers: { 'X-CSRFToken': csrf() }, credentials: 'same-origin' });
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(Object.values(data).flat().join(' ') || response.statusText);
+    if (!response.ok) throw new Error(Object.values(data.validation_errors || {}).flat().join(' ') || data.detail || response.statusText);
     return data;
   }
 
   async function load() {
     const response = await fetch(api, { credentials: 'same-origin' });
     if (response.ok) render(await response.json());
+  }
+
+  async function loadUsage() {
+    const response = await fetch('/api/uz/usage/', { credentials: 'same-origin' });
+    const u = response.ok ? await response.json() : {};
+    const usd = (value) => `$${(value || 0).toFixed(2)}`;
+    document.getElementById('usage').textContent = u.error ? u.error : u.usage === undefined ? '' :
+      `OpenRouter sarfi: bugun ${usd(u.usage_daily)}, shu hafta ${usd(u.usage_weekly)}, jami ${usd(u.usage)}` +
+      (u.limit ? ` · kalit limiti ${usd(u.limit)}, qoldi ${usd(u.limit_remaining)}` : '');
   }
 
   async function showLog(id) {
@@ -144,6 +154,8 @@
 
   load();
   setInterval(load, 3000);
+  loadUsage();
+  setInterval(loadUsage, 60000);
 </script>
 </body>
 </html>

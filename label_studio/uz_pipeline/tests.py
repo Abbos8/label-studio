@@ -1,4 +1,12 @@
+from uz_pipeline import pipeline
 from uz_pipeline.pipeline import answer, clean_rows, read_line, stage_text
+
+
+def test_env_value_reads_pipeline_env(tmp_path, monkeypatch):
+    (tmp_path / '.env').write_text('# izoh\nOPENROUTER_API_KEY = "abc"\nOTHER=1\n', encoding='utf-8')
+    monkeypatch.setattr(pipeline, 'root', lambda: tmp_path)
+    assert pipeline.env_value('OPENROUTER_API_KEY') == 'abc'
+    assert pipeline.env_value('MISSING') == ''
 
 
 def test_read_line_follows_run_py_output():

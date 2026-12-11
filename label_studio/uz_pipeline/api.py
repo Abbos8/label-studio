@@ -92,6 +92,13 @@ class SourceListAPI(APIView):
         return Response({'created': len(created)}, status=201)
 
 
+class UsageAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(pipeline.openrouter_usage())
+
+
 class SourceRetryAPI(APIView):
     permission_classes = [IsAuthenticated]
 
