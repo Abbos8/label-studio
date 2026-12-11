@@ -1,4 +1,8 @@
-"""Manba: YouTube havola, playlist/kanal yoki fayl. Bo'laklari shu loyihaga vazifa bo'lib tushadi."""
+"""Manba: YouTube havola, playlist/kanal yoki fayl. Bo'laklari shu loyihaga vazifa bo'lib tushadi.
+
+chunk berilgan yozuv manba emas, shu bo'lakni interval bo'yicha qayta kesish ishi: metadata.json ga
+bir vaqtda bitta jarayon yozishi uchun manbalar bilan bitta navbatda turadi.
+"""
 
 from django.conf import settings
 from django.db import models
@@ -18,6 +22,8 @@ class Source(models.Model):
     file = models.TextField(blank=True, default='', help_text='UZ_PIPELINE_ROOT ga nisbatan yo‘l')
     name = models.TextField(blank=True, default='')
     video_id = models.CharField(max_length=64, blank=True, default='', db_index=True)
+    chunk = models.TextField(blank=True, default='')
+    interval = models.FloatField(null=True, blank=True)
     status = models.CharField(max_length=16, choices=Status.choices, default=Status.QUEUED, db_index=True)
     stage = models.TextField(blank=True, default='')
     error = models.TextField(blank=True, default='')

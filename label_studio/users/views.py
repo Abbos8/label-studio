@@ -3,7 +3,6 @@
 import logging
 from urllib.parse import quote
 
-from core.feature_flags import flag_set
 from core.middleware import enforce_csrf_checks
 from core.utils.common import load_func
 from core.utils.org_urls import get_org_origin
@@ -92,23 +91,9 @@ def user_signup(request):
             if redirect_response:
                 return redirect_response
 
-    if flag_set('fflag_feat_front_lsdv_e_297_increase_oss_to_enterprise_adoption_short'):
-        return render(
-            request,
-            'users/new-ui/user_signup.html',
-            {
-                'user_form': user_form,
-                'organization_form': organization_form,
-                'next': quote(next_page),
-                'token': token,
-                'found_us_options': forms.FOUND_US_OPTIONS,
-                'elaborate': forms.FOUND_US_ELABORATE,
-            },
-        )
-
     return render(
         request,
-        'users/user_signup.html',
+        'users/new-ui/user_signup.html',
         {
             'user_form': user_form,
             'organization_form': organization_form,
@@ -150,10 +135,7 @@ def user_login(request):
             user.save(update_fields=['active_organization'])
             return redirect(next_page)
 
-    if flag_set('fflag_feat_front_lsdv_e_297_increase_oss_to_enterprise_adoption_short'):
-        return render(request, 'users/new-ui/user_login.html', {'form': form, 'next': quote(next_page)})
-
-    return render(request, 'users/user_login.html', {'form': form, 'next': quote(next_page)})
+    return render(request, 'users/new-ui/user_login.html', {'form': form, 'next': quote(next_page)})
 
 
 @login_required

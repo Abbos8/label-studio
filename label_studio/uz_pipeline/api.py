@@ -9,6 +9,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from tasks.models import Annotation, Task
 
 from . import pipeline
 from .models import Source
@@ -16,6 +17,7 @@ from .models import Source
 URL = re.compile(r'https?://\S+')
 MEDIA = {'.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.opus', '.wma', '.mp4', '.mkv', '.webm', '.mov', '.avi'}
 LOG_LINES = 200
+MIN_INTERVAL = 0.5
 
 
 def project_for(request, pk: int) -> Project:
@@ -109,3 +111,115 @@ class SourceLogAPI(APIView):
         log = pipeline.log_path(source_for(request, pk))
         lines = log.read_text(encoding='utf-8', errors='replace').splitlines() if log.is_file() else []
         return Response({'log': '\n'.join(lines[-LOG_LINES:])})
+
+
+# ------------------------------------------------------------ tekshirish sahifasi
+
+
+def review_row(task: Task) -> dict:
+    data, extra = task.data, task.data.get('uz') or {}
+    return {
+        'task': task.id,
+        'chunk': data.get('chunk', ''),
+        'audio': data.get('audio', ''),
+        'source': data.get('source', ''),
+        'start_sec': float(extra.get('start_sec', data.get('source_start')) or 0),
+        'end_sec': float(extra.get('end_sec', data.get('source_end')) or 0),
+        'duration': float(data.get('duration') or 0),
+        'speaker': data.get('speaker', ''),
+        'text': data.get('text', ''),
+        'forced_cut': data.get('forced_cut') in (True, 'True', 'true'),
+        'segments': extra.get('segments') or [],
+        'overlaps': extra.get('overlaps') or [],
+        'recut_from': extra.get('recut_from', ''),
+        'view': extra.get('view') or {},
+        'agreement': {key: data.get(key) for key in ('xavf', 'kelishuv', 'bahsli_soz')},
+    }
+
+
+def recut_state(project: Project, user) -> dict:
+    jobs = project.uz_sources.exclude(chunk='')
+    pending = list(jobs.filter(status__in=[Source.Status.QUEUED, Source.Status.RUNNING]).values_list('chunk', flat=True))
+    last = jobs.filter(created_by=user).order_by('-id').first()
+    return {
+        'running': bool(pending),
+        'chunks': pending,
+        'error': last.error if last and last.status == Source.Status.FAILED else '',
+    }
+
+
+class ReviewAPI(APIView):
+    """Bitta manbaning bo'laklari, ularning oxirgi annotatsiyasi va qayta kesish holati."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        project = project_for(request, pk)
+        tasks = Task.objects.filter(project=project)
+        stems = list(
+            dict.fromkeys(
+                project.uz_sources.filter(chunk='').exclude(stem='').order_by('-id').values_list('stem', flat=True)
+            )
+        )
+        # shortcut: har manba uchun ikki COUNT; manbalar ko'paysa (5-bosqich) bitta GROUP BY ga o'tadi
+        sources = [
+            {
+                'name': stem,
+                'total': tasks.filter(data__source=stem).count(),
+                'done': tasks.filter(data__source=stem, is_labeled=True).count(),
+            }
+            for stem in stems
+        ]
+        stem = request.query_params.get('source', '')
+        if stem not in stems:
+            stem = stems[0] if stems else ''
+        rows = [review_row(task) for task in tasks.filter(data__source=stem).order_by('id')]
+        rows.sort(key=lambda row: row['start_sec'])
+        reviews = {}
+        annotations = Annotation.objects.filter(
+            task__in=[row['task'] for row in rows], was_cancelled=False
+        ).select_related('completed_by')
+        for annotation in annotations.order_by('id'):
+            reviews[annotation.task_id] = {
+                'id': annotation.id,
+                'by': getattr(annotation.completed_by, 'email', ''),
+                **pipeline.answer(annotation.result),
+            }
+        return Response(
+            {
+                'source': stem,
+                'sources': sources,
+                'rows': rows,
+                'reviews': reviews,
+                'recut': recut_state(project, request.user),
+            }
+        )
+
+
+class RecutAPI(APIView):
+    """Bo'lakni interval bo'yicha qayta kesish ishini navbatga qo'yadi."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        task = get_object_or_404(Task, pk=pk)
+        project = project_for(request, task.project_id)
+        chunk, duration = task.data.get('chunk', ''), float(task.data.get('duration') or 0)
+        try:
+            interval = float(request.data.get('interval'))
+        except (TypeError, ValueError):
+            raise ValidationError({'interval': 'son bo‘lsin'})
+        if not MIN_INTERVAL <= interval < duration:
+            raise ValidationError({'interval': f'{MIN_INTERVAL} s dan {duration:.1f} s gacha bo‘lsin'})
+        if task.annotations.filter(was_cancelled=False).exists():
+            raise ValidationError({'chunk': 'tasdiqlangan bo‘lak kesilmaydi, avval tasdiqni bekor qiling'})
+        if recut_state(project, request.user)['chunks']:
+            raise ValidationError({'chunk': 'oldingi qayta kesish hali tugamadi'})
+        Source.objects.create(
+            project=project,
+            created_by=request.user,
+            chunk=chunk,
+            interval=interval,
+            name=f'Qayta kesish: {chunk} ({interval:g} s)',
+        )
+        return Response({'chunk': chunk}, status=201)

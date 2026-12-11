@@ -1,4 +1,4 @@
-from uz_pipeline.pipeline import clean_rows, read_line, stage_text
+from uz_pipeline.pipeline import answer, clean_rows, read_line, stage_text
 
 
 def test_read_line_follows_run_py_output():
@@ -28,3 +28,16 @@ def test_clean_rows_takes_low_risk_and_accepted_human_text():
     assert set(clean) == {'a.wav', 'b.wav'}
     assert clean['a.wav']['origin'] == 'auto' and clean['a.wav']['text'] == 'model'
     assert clean['b.wav']['origin'] == 'inson' and clean['b.wav']['text'] == 'inson'
+
+
+def test_answer_reads_review_page_result():
+    def choice(name, value):
+        return {'from_name': name, 'type': 'choices', 'value': {'choices': [value]}}
+
+    result = [
+        {'from_name': 'transcription', 'type': 'textarea', 'value': {'text': [' salom ']}},
+        choice('quality', 'Toza'),
+        choice('kim', 'Spiker 2'),
+    ]
+    assert answer(result) == {'text': 'salom', 'quality': 'Toza', 'speaker': 'SPEAKER_01'}
+    assert answer([choice('kim', 'Ustma-ust')])['speaker'] == 'OVERLAP'

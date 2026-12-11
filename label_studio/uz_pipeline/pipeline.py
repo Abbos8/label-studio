@@ -30,6 +30,7 @@ STAGE_SAVE_S = 3
 VIDEO_ID = re.compile(r'[\w-]{11}')
 CHANNEL = re.compile(r'https?://(www\.)?youtube\.com/(@[^/?#]+|channel/[^/?#]+|c/[^/?#]+)/?')
 REJECT = ('Qayta kesish kerak', 'Shovqinli')
+OVERLAP_LABEL = 'Ustma-ust'
 
 
 def root() -> Path:
@@ -127,11 +128,17 @@ def stage_text(state: dict) -> str:
     return state.get('stage', '') + (f" ({state['detail']})" if state.get('detail') else '')
 
 
+def chain_args(source: Source) -> list[str]:
+    if source.chunk:
+        return ['recut.py', source.chunk, str(source.interval)]
+    return ['run.py', source.url or str(root() / source.file)]
+
+
 def run_chain(source: Source) -> dict:
     log = log_path(source)
     log.parent.mkdir(parents=True, exist_ok=True)
-    item = source.url or str(root() / source.file)
-    command = [python(), '-u', '-W', 'ignore', str(root() / 'src' / 'run.py'), item]
+    script, *args = chain_args(source)
+    command = [python(), '-u', '-W', 'ignore', str(root() / 'src' / script), *args]
     process = subprocess.Popen(
         command,
         cwd=root(),
@@ -165,10 +172,13 @@ def log_path(source: Source) -> Path:
 
 
 def ensure_storage(project) -> None:
-    """Bo'lak audiosi /data/local-files/ orqali faqat ulangan papkadan beriladi."""
-    path = normalize_storage_path(str(root() / 'data' / 'chunks'))
-    if not LocalFilesImportStorage.objects.filter(project=project, path=path).exists():
-        LocalFilesImportStorage.objects.create(project=project, title='data/chunks', path=path, use_blob_urls=True)
+    """Audio /data/local-files/ orqali faqat ulangan papkadan beriladi: bo'laklar va to'liq manba (data/clean)."""
+    for folder in ('chunks', 'clean'):
+        path = normalize_storage_path(str(root() / 'data' / folder))
+        if not LocalFilesImportStorage.objects.filter(project=project, path=path).exists():
+            LocalFilesImportStorage.objects.create(
+                project=project, title=f'data/{folder}', path=path, use_blob_urls=True
+            )
 
 
 def import_chunks(source: Source, stem: str) -> int:
@@ -207,15 +217,25 @@ def import_chunks(source: Source, stem: str) -> int:
 # ------------------------------------------------------------ toza baza
 
 
+def speaker_id(label: str) -> str:
+    """'Spiker 2' -> 'SPEAKER_01', 'Ustma-ust' -> 'OVERLAP' (metadata.json dagi nom)."""
+    if label == OVERLAP_LABEL:
+        return 'OVERLAP'
+    match = re.fullmatch(r'Spiker (\d+)', label)
+    return f'SPEAKER_{int(match.group(1)) - 1:02d}' if match else label
+
+
 def answer(result: list) -> dict:
-    text, quality = '', ''
+    text, quality, speaker = '', '', ''
     for item in result or []:
         value = item.get('value', {})
         if item.get('from_name') == 'transcription' and value.get('text'):
             text = ' '.join(value['text']).strip()
         if item.get('from_name') == 'quality' and value.get('choices'):
             quality = value['choices'][0]
-    return {'text': text, 'quality': quality}
+        if item.get('from_name') == 'kim' and value.get('choices'):
+            speaker = speaker_id(value['choices'][0])
+    return {'text': text, 'quality': quality, 'speaker': speaker}
 
 
 def clean_rows(rows: list[dict], human: dict[str, dict]) -> list[dict]:
@@ -237,7 +257,7 @@ def clean_rows(rows: list[dict], human: dict[str, dict]) -> list[dict]:
         if reviewed:
             if not reviewed['text'] or reviewed['quality'] in REJECT:
                 continue
-            item.update(text=reviewed['text'], origin='inson')
+            item.update(text=reviewed['text'], origin='inson', speaker=reviewed.get('speaker') or item['speaker'])
         elif agreement.get('xavf') == 'past':
             item['origin'] = 'auto'
         else:
@@ -250,15 +270,14 @@ def clean_rows(rows: list[dict], human: dict[str, dict]) -> list[dict]:
 def write_clean_dataset() -> tuple[int, int]:
     """output/clean_dataset.jsonl: (jami, inson)."""
     rows = json.loads((root() / 'data' / 'chunks' / 'metadata.json').read_text(encoding='utf-8'))
-    human = {}
+    # Eski 8090 sahifasi belgilari; fork dagi annotatsiya ustun.
+    legacy = root() / 'output' / 'review.json'
+    human = json.loads(legacy.read_text(encoding='utf-8')) if legacy.is_file() else {}
     # shortcut: har safar hamma annotatsiya o'qiladi; 5-bosqichda o'zgargan vazifalar bo'yicha yangilanadi
     for annotation in Annotation.objects.filter(was_cancelled=False).select_related('task').order_by('id'):
         chunk = (annotation.task.data or {}).get('chunk')
         if chunk:
             human[chunk] = answer(annotation.result)
-    review = root() / 'output' / 'review.json'
-    if review.is_file():
-        human.update(json.loads(review.read_text(encoding='utf-8')))
     clean = clean_rows(rows, human)
     target = root() / 'output' / 'clean_dataset.jsonl'
     part = target.with_suffix('.part')
@@ -299,7 +318,7 @@ def process(source: Source) -> None:
         source.save(update_fields=['stem', 'chunk_count'])
         repeat = state.get('repeat')
         status = Source.Status.REPEAT if repeat else Source.Status.DONE
-        note = 'avval ishlangan, bo‘laklar yangilandi' if repeat else 'tayyor'
+        note = 'qayta kesildi' if source.chunk else 'avval ishlangan, bo‘laklar yangilandi' if repeat else 'tayyor'
         finish(source, status, f'{note}: {source.chunk_count} bo‘lak')
         write_clean_dataset()
     except Exception as error:  # noqa: BLE001 - xato sahifada ko'rinsin, navbat to'xtamasin
