@@ -11,7 +11,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from tasks.models import Annotation, Task
 
-from . import pipeline
+from . import pipeline, roles
 from .models import Source
 
 URL = re.compile(r'https?://\S+')
@@ -164,17 +164,15 @@ class ReviewAPI(APIView):
     def get(self, request, pk):
         project = project_for(request, pk)
         tasks = Task.objects.filter(project=project)
-        stems = list(
-            dict.fromkeys(
-                project.uz_sources.filter(chunk='').exclude(stem='').order_by('-id').values_list('stem', flat=True)
-            )
-        )
-        # shortcut: har manba uchun ikki COUNT; manbalar ko'paysa (5-bosqich) bitta GROUP BY ga o'tadi
+        stems = roles.visible_stems(request.user, project)
+        assigned = roles.reviewers(project)
+        # shortcut: har manba uchun ikki COUNT; manbalar ko'paysa bitta GROUP BY ga o'tadi
         sources = [
             {
                 'name': stem,
                 'total': tasks.filter(data__source=stem).count(),
                 'done': tasks.filter(data__source=stem, is_labeled=True).count(),
+                'reviewer': assigned.get(stem, ''),
             }
             for stem in stems
         ]
@@ -200,8 +198,21 @@ class ReviewAPI(APIView):
                 'rows': rows,
                 'reviews': reviews,
                 'recut': recut_state(project, request.user),
+                'open': len(roles.open_stems(project)),
             }
         )
+
+
+class ReviewNextAPI(APIView):
+    """Keyingi hech kimga berilmagan manbani shu foydalanuvchiga beradi."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        stem = roles.take_next(request.user, project_for(request, pk))
+        if not stem:
+            raise ValidationError({'source': 'tekshirilmagan bo‘sh manba qolmadi'})
+        return Response({'source': stem}, status=201)
 
 
 class RecutAPI(APIView):
@@ -212,6 +223,8 @@ class RecutAPI(APIView):
     def post(self, request, pk):
         task = get_object_or_404(Task, pk=pk)
         project = project_for(request, task.project_id)
+        if not roles.can_review(request.user, project, task.data.get('source', '')):
+            raise PermissionDenied('bu manba sizga berilmagan')
         chunk, duration = task.data.get('chunk', ''), float(task.data.get('duration') or 0)
         try:
             interval = float(request.data.get('interval'))

@@ -42,3 +42,15 @@ class Source(models.Model):
 
     def __str__(self):
         return self.name or self.url or self.file
+
+
+class Assignment(models.Model):
+    """Manba (stem) bitta tekshiruvchiga beriladi: uning bo'laklarini boshqa tekshiruvchi ko'rmaydi."""
+
+    project = models.ForeignKey('projects.Project', on_delete=models.CASCADE, related_name='uz_assignments')
+    stem = models.TextField()
+    reviewer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='uz_assignments')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['project', 'stem'], name='uz_assignment_unique_stem')]

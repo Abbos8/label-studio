@@ -4,8 +4,9 @@ import pytest
 from django.utils import timezone
 from organizations.models import Organization
 from projects.models import Project
+from tasks.models import Task
 from users.models import User
-from uz_pipeline import pipeline
+from uz_pipeline import pipeline, roles
 from uz_pipeline.models import Source
 from uz_pipeline.pipeline import answer, clean_rows, read_line, stage_text
 
@@ -14,7 +15,63 @@ from uz_pipeline.pipeline import answer, clean_rows, read_line, stage_text
 def project():
     user = User.objects.create(email='ishchi@uz.local')
     organization = Organization.create_organization(created_by=user, title='uz')
+    user.active_organization = organization
+    user.save()
     return Project.objects.create(title='uz', organization=organization, created_by=user)
+
+
+def reviewer(project, email):
+    user = User.objects.create(email=email)
+    project.organization.add_user(user)
+    user.active_organization = project.organization
+    user.save()
+    return user
+
+
+def login(client, user):
+    user.set_password('sinov')
+    user.save()
+    return client.post('/user/login/', data={'email': user.email, 'password': 'sinov'})
+
+
+@pytest.fixture
+def two_sources(project):
+    for stem in ('a', 'b'):
+        Source.objects.create(project=project, url=stem, stem=stem, status=Source.Status.DONE)
+        Task.objects.create(project=project, data={'source': stem, 'chunk': f'{stem}.wav'})
+    return project
+
+
+@pytest.mark.django_db
+def test_each_source_goes_to_one_reviewer(two_sources):
+    first, second = reviewer(two_sources, 'r1@uz.local'), reviewer(two_sources, 'r2@uz.local')
+    assert not roles.is_admin(first) and roles.is_admin(two_sources.created_by)
+    assert roles.visible_stems(first, two_sources) == []
+    assert roles.take_next(first, two_sources) == 'a'
+    assert roles.take_next(second, two_sources) == 'b'
+    assert roles.take_next(second, two_sources) == ''
+    assert roles.visible_stems(first, two_sources) == ['a']
+    assert roles.can_review(first, two_sources, 'a') and not roles.can_review(first, two_sources, 'b')
+    assert roles.landing(first) == f'/uz/projects/{two_sources.id}/review/'
+
+
+@pytest.mark.django_db
+def test_reviewer_sees_only_review_page_and_own_source(client, two_sources):
+    user = reviewer(two_sources, 'r1@uz.local')
+    roles.take_next(user, two_sources)
+    assert login(client, user).status_code == 302
+    assert client.get('/projects/').url == '/uz/'
+    assert client.get('/uz/').url == f'/uz/projects/{two_sources.id}/review/'
+    assert client.get(f'/uz/projects/{two_sources.id}/sources/').url == '/uz/'
+    assert client.get('/api/projects/').status_code == 403
+    page = client.get(f'/api/uz/projects/{two_sources.id}/review/?source=b').json()
+    assert page['source'] == 'a' and [s['name'] for s in page['sources']] == ['a']
+    other = Task.objects.get(data__source='b')
+    response = client.post(f'/api/tasks/{other.id}/annotations/', {'result': []}, content_type='application/json')
+    assert response.status_code == 403
+    client.logout()
+    login(client, two_sources.created_by)
+    assert client.get('/api/projects/').status_code == 200
 
 
 @pytest.mark.django_db

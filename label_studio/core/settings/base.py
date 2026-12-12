@@ -284,6 +284,7 @@ MIDDLEWARE = [
     'core.middleware.DatabaseIsLockedRetryMiddleware',
     'core.current_request.ThreadLocalMiddleware',
     'jwt_auth.middleware.JWTAuthenticationMiddleware',
+    'uz_pipeline.middleware.ReviewerOnlyMiddleware',
 ]
 
 # Extension points for downstream apps (e.g. enterprise features) to contribute extra noindex URL

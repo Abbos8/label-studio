@@ -116,8 +116,9 @@
   <div class="bar">
     <h1>Tekshirish</h1>
     <select id="source"></select>
-    <a href="/uz/projects/{{ project.id }}/sources/">Manbalar</a>
-    <a href="/projects/{{ project.id }}/data">Jadval</a>
+    {% if admin %}<a href="/uz/projects/{{ project.id }}/sources/">Manbalar</a>
+    <a href="/projects/{{ project.id }}/data">Jadval</a>{% endif %}
+    <a href="/user/logout">Chiqish</a>
     <select id="rate" title="Ijro tezligi"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option></select>
     <label><input type="checkbox" id="autoplay" checked> tasdiqlagach keyingisini ijro et</label>
     <label><input type="checkbox" id="onlyHot"> faqat bahsli</label>
@@ -133,7 +134,7 @@
 </header>
 <main>
   <aside>
-    <div class="box"><h3>Manbalar</h3><div class="sources" id="sources"></div></div>
+    <div class="box"><h3>Manbalar</h3><div class="sources" id="sources"></div><button id="take" hidden>Keyingi manbani olish</button></div>
     <div class="box"><h3>So‘zlovchilar</h3><div class="legend" id="legend"></div></div>
     <div class="box legend">
       <h3>Matndagi ranglar</h3>
@@ -161,6 +162,7 @@
 <script>
 const PROJECT = {{ project.id }};
 const ME = '{{ request.user.email|escapejs }}';
+const ADMIN = {{ admin|yesno:'true,false' }};
 </script>
 <script>{% verbatim %}
 const PALETTE = ['#0f766e', '#b45309', '#1d4ed8', '#be185d', '#4d7c0f', '#7c3aed', '#0e7490', '#a16207', '#475569'];
@@ -171,7 +173,7 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 const fmt = s => { s = Math.max(0, s || 0); return Math.floor(s / 60) + ':' + (s % 60).toFixed(1).padStart(4, '0'); };
 
-let rows = [], sources = [], reviews = {}, drafts = {}, source = '', current = null, speakers = [], recutState = {running: false, chunks: []};
+let rows = [], sources = [], reviews = {}, drafts = {}, source = '', current = null, speakers = [], recutState = {running: false, chunks: []}, openSources = 0;
 const csrf = () => (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
 const api = (url, options = {}) => fetch(url, {credentials: 'same-origin', ...options, headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf()}});
 async function errorText(res) {
@@ -210,7 +212,7 @@ const waiting = row => recutState.running && recutState.chunks.includes(row.chun
 
 async function fetchData(name) {
   const data = await (await api('/api/uz/projects/' + PROJECT + '/review/?source=' + encodeURIComponent(name || ''))).json();
-  rows = data.rows; sources = data.sources; source = data.source; recutState = data.recut;
+  rows = data.rows; sources = data.sources; source = data.source; recutState = data.recut; openSources = data.open;
   reviews = {};
   rows.forEach(r => { if (data.reviews[r.task]) reviews[r.chunk] = data.reviews[r.task]; });
 }
@@ -244,8 +246,11 @@ function render() {
 function renderSide() {
   $('sources').innerHTML = sources.map(s => {
     const done = s.name === source ? rows.filter(r => reviews[r.chunk]).length : s.done;
-    return '<button data-src="' + esc(s.name) + '" class="' + (s.name === source ? 'on' : '') + '"><span>' + esc(s.name.replace(/_/g, ' ')) + '</span><small>' + done + '/' + s.total + '</small></button>';
-  }).join('') || '<span class="muted">Hali manba yo‘q.</span>';
+    const who = ADMIN ? ' · ' + (s.reviewer ? s.reviewer.split('@')[0] : 'bo‘sh') : '';
+    return '<button data-src="' + esc(s.name) + '" class="' + (s.name === source ? 'on' : '') + '"><span>' + esc(s.name.replace(/_/g, ' ')) + '</span><small>' + done + '/' + s.total + esc(who) + '</small></button>';
+  }).join('') || '<span class="muted">' + (ADMIN ? 'Hali manba yo‘q.' : 'Sizga hali manba berilmagan.') + '</span>';
+  $('take').hidden = !openSources;
+  $('take').textContent = 'Keyingi manbani olish (' + openSources + ' ta bo‘sh)';
   const count = {};
   sourceRows().forEach(r => { const s = state(r).speaker; count[s] = (count[s] || 0) + 1; });
   $('legend').innerHTML = [...speakers, OVERLAP].map((s, i) =>
@@ -570,6 +575,11 @@ document.addEventListener('keydown', e => {
 });
 
 $('source').onchange = e => pickSource(e.target.value);
+$('take').onclick = async () => {
+  const res = await api('/api/uz/projects/' + PROJECT + '/review/next/', {method: 'POST'});
+  if (!res.ok) return toast(await errorText(res));
+  pickSource((await res.json()).source);
+};
 $('rate').onchange = e => { audio.playbackRate = full.playbackRate = +e.target.value; };
 $('onlyHot').onchange = $('onlyTodo').onchange = () => { current = visible()[0]?.chunk ?? null; render(); };
 load();
