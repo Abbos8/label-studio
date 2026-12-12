@@ -13,7 +13,7 @@ OPEN = re.compile(
     r'^/(uz/|uz/projects/\d+/review/|api/uz/projects/\d+/review/(next/)?|api/uz/tasks/\d+/recut/'
     r'|api/tasks/\d+/annotations/|api/annotations/\d+/'
     r'|api/current-user/whoami|data/local-files/.*|static/.*|react-app/.*|favicon.*|health'
-    r'|(user/)?logout/?|user/(login|signup)/?.*)$'
+    r'|logout/?|user/(login|signup)/?.*)$'
 )
 TASK_ANNOTATIONS = re.compile(r'^/api/tasks/(\d+)/annotations/$')
 ANNOTATION = re.compile(r'^/api/annotations/(\d+)/$')
